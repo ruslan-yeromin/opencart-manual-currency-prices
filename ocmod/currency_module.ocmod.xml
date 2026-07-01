@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<modification>
+  <name>Currency Module</name>
+  <code>currency_module</code>
+  <version>1.0.0</version>
+  <author>Custom</author>
+  <link></link>
+
+  <file path="system/library/cart/cart.php">
+    <operation>
+      <search><![CDATA[// Reward Points]]></search>
+      <add position="before"><![CDATA[
+
+				// --- Currency Module: reverse-rate ручной валютной цены ---
+				$cm_code = isset($this->session->data['currency']) ? $this->session->data['currency'] : $this->config->get('config_currency');
+				if ($this->config->get('module_currency_module_status') && $cm_code != $this->config->get('config_currency')) {
+					$cm_cur = $this->db->query("SELECT value FROM " . DB_PREFIX . "currency WHERE code = '" . $this->db->escape($cm_code) . "' LIMIT 1");
+					$cm_rate = ($cm_cur->num_rows) ? (float)$cm_cur->row['value'] : 0;
+					if ($cm_rate > 0) {
+						$cm_group = (int)$this->config->get('config_customer_group_id');
+						if ($product_special_query->num_rows) {
+							$cm_spec = $this->db->query("SELECT price FROM " . DB_PREFIX . "product_special_currency WHERE product_id = '" . (int)$cart['product_id'] . "' AND customer_group_id = '" . $cm_group . "' AND currency_code = '" . $this->db->escape($cm_code) . "' LIMIT 1");
+							if ($cm_spec->num_rows && $cm_spec->row['price'] !== '') {
+								$price = (float)$cm_spec->row['price'] / $cm_rate;
+							}
+						} elseif ($product_discount_query->num_rows) {
+							$cm_dq = $this->db->query("SELECT quantity FROM " . DB_PREFIX . "product_discount WHERE product_id = '" . (int)$cart['product_id'] . "' AND customer_group_id = '" . $cm_group . "' AND quantity <= '" . (int)$discount_quantity . "' AND ((date_start = '0000-00-00' OR date_start < NOW()) AND (date_end = '0000-00-00' OR date_end > NOW())) ORDER BY quantity DESC, priority ASC, price ASC LIMIT 1");
+							if ($cm_dq->num_rows) {
+								$cm_disc = $this->db->query("SELECT price FROM " . DB_PREFIX . "product_discount_currency WHERE product_id = '" . (int)$cart['product_id'] . "' AND customer_group_id = '" . $cm_group . "' AND quantity = '" . (int)$cm_dq->row['quantity'] . "' AND currency_code = '" . $this->db->escape($cm_code) . "' LIMIT 1");
+								if ($cm_disc->num_rows && $cm_disc->row['price'] !== '') {
+									$price = (float)$cm_disc->row['price'] / $cm_rate;
+								}
+							}
+						} else {
+							$cm_base = $this->db->query("SELECT price FROM " . DB_PREFIX . "product_currency_price WHERE product_id = '" . (int)$cart['product_id'] . "' AND currency_code = '" . $this->db->escape($cm_code) . "' LIMIT 1");
+							if ($cm_base->num_rows && $cm_base->row['price'] !== '') {
+								$price = (float)$cm_base->row['price'] / $cm_rate;
+							}
+						}
+					}
+				}
+				// --- /Currency Module ---
+]]></add>
+    </operation>
+  </file>
+
+  <file path="admin/controller/catalog/product.php">
+    <operation>
+      <search><![CDATA[$this->response->setOutput($this->load->view('catalog/product_form', $data));]]></search>
+      <add position="before"><![CDATA[
+		// --- Currency Module: данные валютных полей формы товара ---
+		$data['module_currencies'] = array();
+		$data['default_currency_symbol'] = '';
+		$data['product_currency_price'] = array();
+		$data['product_currency_special'] = array();
+		$data['product_currency_discount'] = array();
+		if ($this->config->get('module_currency_module_status')) {
+		$this->load->model('localisation/currency');
+		$cm_default = $this->config->get('config_currency');
+		$data['default_currency_symbol'] = $cm_default;
+		foreach ($this->model_localisation_currency->getCurrencies() as $cm_c) {
+			$cm_sym = $cm_c['symbol_left'] ? $cm_c['symbol_left'] : ($cm_c['symbol_right'] ? $cm_c['symbol_right'] : $cm_c['code']);
+			if ($cm_c['code'] == $cm_default) { $data['default_currency_symbol'] = $cm_sym; }
+			if ($cm_c['status'] && $cm_c['code'] != $cm_default) {
+				$data['module_currencies'][] = array('code' => $cm_c['code'], 'title' => $cm_c['title'], 'symbol' => $cm_sym);
+			}
+		}
+		$data['product_currency_price'] = array();
+		$data['product_currency_special'] = array();
+		$data['product_currency_discount'] = array();
+		if (!empty($this->request->get['product_id'])) {
+			$cm_pid = (int)$this->request->get['product_id'];
+			$cm_q1 = $this->db->query("SELECT currency_code, price FROM " . DB_PREFIX . "product_currency_price WHERE product_id = '" . $cm_pid . "'");
+			foreach ($cm_q1->rows as $cm_r) { $data['product_currency_price'][$cm_r['currency_code']] = $cm_r['price']; }
+			$cm_q2 = $this->db->query("SELECT customer_group_id, currency_code, price FROM " . DB_PREFIX . "product_special_currency WHERE product_id = '" . $cm_pid . "'");
+			foreach ($cm_q2->rows as $cm_r) { $data['product_currency_special'][$cm_r['customer_group_id']][$cm_r['currency_code']] = $cm_r['price']; }
+			$cm_q3 = $this->db->query("SELECT customer_group_id, quantity, currency_code, price FROM " . DB_PREFIX . "product_discount_currency WHERE product_id = '" . $cm_pid . "'");
+			foreach ($cm_q3->rows as $cm_r) { $data['product_currency_discount'][$cm_r['customer_group_id']][$cm_r['quantity']][$cm_r['currency_code']] = $cm_r['price']; }
+		}
+		}
+		// --- /Currency Module ---
+]]></add>
+    </operation>
+  </file>
+
+  <file path="admin/view/template/catalog/product_form.twig">
+    <operation>
+      <search><![CDATA[<input type="text" name="price" value="{{ price }}" placeholder="{{ entry_price }}" id="input-price" class="form-control"/>]]></search>
+      <add position="replace"><![CDATA[<div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="price" value="{{ price }}" placeholder="{{ entry_price }}" id="input-price" class="form-control"/></div>
+                {% for cm in module_currencies %}
+                <div class="input-group" style="margin-top:5px;"><span class="input-group-addon">{{ cm.symbol }}</span><input type="text" name="currency_price[{{ cm.code }}]" value="{{ product_currency_price[cm.code] is defined ? product_currency_price[cm.code] : '' }}" placeholder="{{ cm.title }}" class="form-control"/></div>
+                {% endfor %}
+]]></add>
+    </operation>
+    <operation>
+      <search><![CDATA[<input type="text" name="product_special[{{ special_row }}][price]" value="{{ product_special.price }}" placeholder="{{ entry_price }}" class="form-control"/>]]></search>
+      <add position="replace"><![CDATA[<div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="product_special[{{ special_row }}][price]" value="{{ product_special.price }}" placeholder="{{ entry_price }}" class="form-control"/></div>
+                          {% for cm in module_currencies %}
+                          <div class="input-group" style="margin-top:3px;"><span class="input-group-addon">{{ cm.symbol }}</span><input type="text" name="product_special[{{ special_row }}][currency][{{ cm.code }}]" value="{{ product_currency_special[product_special.customer_group_id][cm.code] is defined ? product_currency_special[product_special.customer_group_id][cm.code] : '' }}" placeholder="{{ cm.title }}" class="form-control"/></div>
+                          {% endfor %}
+]]></add>
+    </operation>
+    <operation>
+      <search><![CDATA[html += '<input type="text" name="product_special[' + special_row + '][price]" value="{{ product_special.price }}" placeholder="{{ entry_price }}" class="form-control"/>';]]></search>
+      <add position="replace"><![CDATA[html += '<div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="product_special[' + special_row + '][price]" value="{{ product_special.price }}" placeholder="{{ entry_price }}" class="form-control"/></div>';
+    {% for cm in module_currencies %}
+    html += '<div class="input-group" style="margin-top:3px;"><span class="input-group-addon">{{ cm.symbol }}</span><input type="text" name="product_special[' + special_row + '][currency][{{ cm.code }}]" value="" placeholder="{{ cm.title }}" class="form-control"/></div>';
+    {% endfor %}
+]]></add>
+    </operation>
+    <operation>
+      <search><![CDATA[<input type="text" name="product_discount[{{ discount_row }}][price]" value="{{ product_discount.price }}" placeholder="{{ entry_price }}" class="form-control"/>]]></search>
+      <add position="replace"><![CDATA[<div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="product_discount[{{ discount_row }}][price]" value="{{ product_discount.price }}" placeholder="{{ entry_price }}" class="form-control"/></div>
+                          {% for cm in module_currencies %}
+                          <div class="input-group" style="margin-top:3px;"><span class="input-group-addon">{{ cm.symbol }}</span><input type="text" name="product_discount[{{ discount_row }}][currency][{{ cm.code }}]" value="{{ product_currency_discount[product_discount.customer_group_id][product_discount.quantity][cm.code] is defined ? product_currency_discount[product_discount.customer_group_id][product_discount.quantity][cm.code] : '' }}" placeholder="{{ cm.title }}" class="form-control"/></div>
+                          {% endfor %}
+]]></add>
+    </operation>
+    <operation>
+      <search><![CDATA[html += '  <td class="text-right"><input type="text" name="product_discount[' + discount_row + '][price]" value="" placeholder="{{ entry_price }}" class="form-control" />';]]></search>
+      <add position="replace"><![CDATA[html += '  <td class="text-right"><div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="product_discount[' + discount_row + '][price]" value="" placeholder="{{ entry_price }}" class="form-control" /></div>';
+    {% for cm in module_currencies %}
+    html += '<div class="input-group" style="margin-top:3px;"><span class="input-group-addon">{{ cm.symbol }}</span><input type="text" name="product_discount[' + discount_row + '][currency][{{ cm.code }}]" value="" placeholder="{{ cm.title }}" class="form-control"/></div>';
+    {% endfor %}
+]]></add>
+    </operation>
+  </file>
+
+  <file path="admin/controller/marketing/coupon.php">
+    <operation>
+      <search><![CDATA[$this->response->setOutput($this->load->view('marketing/coupon_form', $data));]]></search>
+      <add position="before"><![CDATA[
+		// --- Currency Module: валютные суммы скидки купона ---
+		$data['module_currencies'] = array();
+		$data['default_currency_symbol'] = '';
+		if ($this->config->get('module_currency_module_status')) {
+		$this->load->model('localisation/currency');
+		$cm_default = $this->config->get('config_currency');
+		$data['default_currency_symbol'] = $cm_default;
+		foreach ($this->model_localisation_currency->getCurrencies() as $cm_c) {
+			$cm_sym = $cm_c['symbol_left'] ? $cm_c['symbol_left'] : ($cm_c['symbol_right'] ? $cm_c['symbol_right'] : $cm_c['code']);
+			if ($cm_c['code'] == $cm_default) { $data['default_currency_symbol'] = $cm_sym; }
+			if ($cm_c['status'] && $cm_c['code'] != $cm_default) {
+				$data['module_currencies'][] = array('code' => $cm_c['code'], 'title' => $cm_c['title'], 'symbol' => $cm_sym);
+			}
+		}
+		$data['coupon_currency'] = array();
+		if (!empty($this->request->get['coupon_id'])) {
+			$cm_cq = $this->db->query("SELECT currency_code, discount FROM " . DB_PREFIX . "coupon_currency WHERE coupon_id = '" . (int)$this->request->get['coupon_id'] . "'");
+			foreach ($cm_cq->rows as $cm_r) { $data['coupon_currency'][$cm_r['currency_code']] = $cm_r['discount']; }
+		}
+		}
+		// --- /Currency Module ---
+]]></add>
+    </operation>
+  </file>
+
+  <file path="admin/view/template/marketing/coupon_form.twig">
+    <operation>
+      <search><![CDATA[<input type="text" name="discount" value="{{ discount }}" placeholder="{{ entry_discount }}" id="input-discount" class="form-control" />]]></search>
+      <add position="replace"><![CDATA[<div class="input-group"><span class="input-group-addon">{{ default_currency_symbol }}</span><input type="text" name="discount" value="{{ discount }}" placeholder="{{ entry_discount }}" id="input-discount" class="form-control" /></div>
+        {% for cm in module_currencies %}
+        <div class="input-group" style="margin-top:5px;">
+          <span class="input-group-addon">{{ cm.symbol }}</span>
+          <input type="text" name="coupon_currency[{{ cm.code }}]" value="{{ coupon_currency[cm.code] is defined ? coupon_currency[cm.code] : '' }}" placeholder="{{ cm.title }} (для Fixed Amount)" class="form-control"/>
+        </div>
+        {% endfor %}
+]]></add>
+    </operation>
+  </file>
+</modification>
